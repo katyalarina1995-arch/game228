@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Neon Snake</title>
+<style>
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #0a0a14;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    overflow: hidden;
+    touch-action: none;
+  }
+  .wrap { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .hud {
+    display: flex; gap: 24px; align-items: baseline;
+    color: #7ee7ff; font-size: 18px; letter-spacing: 2px;
+    text-shadow: 0 0 8px rgba(0,255,255,.6);
+    user-select: none;
+  }
+  .hud b { color: #ff6ec7; text-shadow: 0 0 8px rgba(255,110,199,.7); }
+  canvas {
+    border-radius: 12px;
+    box-shadow: 0 0 40px rgba(0,255,255,.15), inset 0 0 60px rgba(0,0,255,.08);
+  }
+  .hint { color: #556; font-size: 13px; user-select: none; }
+  @media (max-width: 500px) { .hint { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="hud">
+    <span>СЧЁТ: <b id="score">0</b></span>
+    <span>РЕКОРД: <b id="best">0</b></span>
+    <span>СКОРОСТЬ: <b id="lvl">1</b></span>
+  </div>
+  <canvas id="game" width="440" height="440"></canvas>
+  <div class="hint">Стрелки / WASD — движение &nbsp;•&nbsp; Пробел — пауза &nbsp;•&nbsp; на телефоне — свайпы</div>
+</div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const CELL = 20;
+const COLS = canvas.width / CELL, ROWS = canvas.height / CELL;
+
+const scoreEl = document.getElementById('score');
+const bestEl = document.getElementById('best');
+const lvlEl = document.getElementById('lvl');
+
+let snake, dir, nextDir, food, score, best, level, dead, paused, particles, tick, speed;
+
+best = +(localStorage.getItem('neonSnakeBest') || 0);
+bestEl.textContent = best;
+
+function reset() {
+  snake = [{x: 8, y: 10}, {x: 7, y: 10}, {x: 6, y: 10}];
+  dir = {x: 1, y: 0};
+  nextDir = dir;
+  score = 0; level = 1; speed = 130;
+  dead = false; paused = false;
+  particles = [];
+  tick = 0;
+  spawnFood();
+  updateHud();
+}
+
+function spawnFood() {
+  do {
+    food = {x: Math.floor(Math.random() * COLS), y: Math.floor(Math.random() * ROWS)};
+  } while (snake.some(s => s.x === food.x && s.y === food.y));
+}
+
+function updateHud() {
+  scoreEl.textContent = score;
+  bestEl.textContent = best;
+  lvlEl.textContent = level;
+}
+
+function boom(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const v = 1 + Math.random() * 3;
+    particles.push({
+      x: (x + 0.5) * CELL, y: (y + 0.5) * CELL,
+      vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+      life: 20 + Math.random() * 15, color
+    });
+  }
+}
+
+function step() {
+  if (dead || paused) return;
+  dir = nextDir;
+  const head = {x: snake[0].x + dir.x, y: snake[0].y + dir.y};
+
+  if (head.x < 0 || head.y < 0 || head.x >= COLS || head.y >= ROWS ||
+      snake.some(s => s.x === head.x && s.y === head.y)) {
+    dead = true;
+    boom(head.x, head.y, '#ff4466', 30);
+    if (score > best) {
+      best = score;
+      localStorage.setItem('neonSnakeBest', best);
+    }
+    updateHud();
+    return;
+  }
+
+  snake.unshift(head);
+
+  if (head.x === food.x && head.y === food.y) {
+    score++;
+    boom(head.x, head.y, '#ff6ec7', 15);
+    if (score % 5 === 0) {
+      level++;
+      speed = Math.max(60, speed - 10);
+    }
+    spawnFood();
+    updateHud();
+  } else {
+    snake.pop();
+  }
+}
+
+function draw() {
+  ctx.fillStyle = '#0a0a14';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  // сетка
+  ctx.strokeStyle = 'rgba(0,255,255,0.05)';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= COLS; i++) {
+    ctx.beginPath(); ctx.moveTo(i * CELL, 0); ctx.lineTo(i * CELL, canvas.height); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i * CELL); ctx.lineTo(canvas.width, i * CELL); ctx.stroke();
+  }
+
+  // еда — пульсирующая
+  const pulse = 3 + Math.sin(Date.now() / 150) * 2;
+  ctx.save();
+  ctx.shadowColor = '#ff6ec7';
+  ctx.shadowBlur = 15;
+  ctx.fillStyle = '#ff6ec7';
+  ctx.beginPath();
+  ctx.arc((food.x + 0.5) * CELL, (food.y + 0.5) * CELL, CELL / 2 - pulse, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+
+  // змейка: градиент циан → синий к хвосту
+  snake.forEach((s, i) => {
+    const t = Math.min(1, i / snake.length);
+    const r = Math.round(0 + t * 0);
+    const g = Math.round(255 - t * 120);
+    const b = Math.round(255);
+    ctx.save();
+    ctx.shadowColor = 'rgba(0,255,255,0.8)';
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    const pad = 2;
+    ctx.beginPath();
+    ctx.roundRect(s.x * CELL + pad, s.y * CELL + pad, CELL - pad * 2, CELL - pad * 2, 5);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  // частицы
+  particles.forEach(p => {
+    ctx.globalAlpha = Math.max(0, p.life / 35);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(p.x - 2, p.y - 2, 4, 4);
+  });
+  ctx.globalAlpha = 1;
+
+  if (dead) {
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#ff6ec7';
+    ctx.font = 'bold 32px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.shadowColor = '#ff6ec7';
+    ctx.shadowBlur = 20;
+    ctx.fillText('GAME OVER', canvas.width / 2, canvas.height / 2 - 10);
+    ctx.font = '16px Segoe UI, sans-serif';
+    ctx.shadowBlur = 8;
+    ctx.fillText('Нажмите любую клавишу', canvas.width / 2, canvas.height / 2 + 24);
+    ctx.shadowBlur = 0;
+  }
+  if (paused && !dead) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.fillStyle = '#7ee7ff';
+    ctx.font = 'bold 28px Segoe UI, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('ПАУЗА', canvas.width / 2, canvas.height / 2);
+  }
+}
+
+function loop() {
+  tick += 16;
+  particles.forEach(p => { p.x += p.vx; p.y += p.vy; p.life--; });
+  particles = particles.filter(p => p.life > 0);
+  if (tick >= speed) { tick = 0; step(); }
+  draw();
+  requestAnimationFrame(loop);
+}
+
+// клавиатура: стрелки + WASD/ЦФЫВ (e.code одинаков для любой раскладки)
+document.addEventListener('keydown', e => {
+  if (dead) { reset(); return; }
+  if (e.code === 'Space') { paused = !paused; e.preventDefault(); return; }
+  const map = {
+    ArrowUp: {x: 0, y: -1}, KeyW: {x: 0, y: -1},
+    ArrowDown: {x: 0, y: 1}, KeyS: {x: 0, y: 1},
+    ArrowLeft: {x: -1, y: 0}, KeyA: {x: -1, y: 0},
+    ArrowRight: {x: 1, y: 0}, KeyD: {x: 1, y: 0}
+  };
+  const d = map[e.code];
+  if (d && (d.x !== -dir.x || d.y !== -dir.y)) {
+    nextDir = d;
+    e.preventDefault();
+  }
+});
+
+// свайпы на телефоне
+let touchStart = null;
+canvas.addEventListener('touchstart', e => {
+  touchStart = {x: e.touches[0].clientX, y: e.touches[0].clientY};
+}, {passive: true});
+canvas.addEventListener('touchend', e => {
+  if (!touchStart) return;
+  const dx = e.changedTouches[0].clientX - touchStart.x;
+  const dy = e.changedTouches[0].clientY - touchStart.y;
+  touchStart = null;
+  if (dead) { reset(); return; }
+  let d;
+  if (Math.abs(dx) > Math.abs(dy)) d = {x: Math.sign(dx), y: 0};
+  else d = {x: 0, y: Math.sign(dy)};
+  if (d && (d.x !== -dir.x || d.y !== -dir.y)) nextDir = d;
+}, {passive: true});
+
+reset();
+loop();
+</script>
+</body>
+</html>
